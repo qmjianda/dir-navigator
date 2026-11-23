@@ -5,13 +5,13 @@
   "features": [
     {
       "code": "dirnav",
-      "description": "可视化目录导航器：书签锚点 + Miller 列，快速定位并打开文件夹与文件",
+      "description": "书签锚点 + 分栏下钻，三秒打开常用目录，告别记路径",
       "cmds": ["folders", "目录导航", "文件夹导航", "dirnav", "书签栏"],
       "platform": ["win32"]
     },
     {
       "code": "dirnav-collect",
-      "description": "把当前资源管理器文件夹加入书签并打开导航器",
+      "description": "把当前资源管理器文件夹加入瞬径书签并定位",
       "mainHide": true,
       "cmds": [
         "收藏当前文件夹",
@@ -27,12 +27,12 @@
     },
     {
       "code": "dirnav-open",
-      "description": "在目录导航器中打开所选文件夹或文件",
+      "description": "在瞬径中打开所选文件夹或文件",
       "mainHide": true,
       "cmds": [
         {
           "type": "files",
-          "label": "在目录导航器中打开",
+          "label": "用瞬径打开",
           "minLength": 1,
           "maxLength": 1
         }
