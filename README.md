@@ -47,8 +47,7 @@ dir-navigator/
 ├── push-github.cmd   # 建仓并推送到 GitHub（gh 或手动建空仓两种路径）
 ├── tools/
 │   ├── verify.js     # 静态自检脚本（需 Node.js）
-│   ├── ui-check.js   # 自动 UI 自检：真实浏览器点击 + 断言（需 Node.js 22+/Chrome）
-│   └── commit-msg.txt# 首次提交信息（UTF-8，交给 git -F 读取）
+│   └── ui-check.js   # 自动 UI 自检：真实浏览器点击 + 断言（需 Node.js 22+/Chrome）
 ├── docs/
 │   ├── screenshot.png# 自动 UI 自检生成的界面截图
 │   └── logo-source.svg# 图标矢量源文件（改图标后重新导出 logo.png）
@@ -58,11 +57,10 @@ dir-navigator/
 ├── .gitignore        # 忽略 node_modules / 构建产物 / 系统垃圾
 ├── .gitattributes    # 换行规范：源码 LF，.cmd 强制 CRLF
 ├── LICENSE           # MIT
-├── PRD.md            # 产品定义（过程文档，不影响运行）
-└── mockup.html       # 早期视觉稿（过程文档，不影响运行）
+└── PRD.md            # 产品定义（过程文档，不影响运行）
 ```
 
-> `verify.cmd` / `init-git.cmd` / `push-github.cmd` 的**控制台输出故意用英文**：Windows 中文版 cmd 按 GBK(cp936) 解析批处理，UTF-8 文件里的中文会乱码，甚至可能"吞掉"紧跟其后的引号导致命令参数错位。中文提交信息放在 `tools/commit-msg.txt` 里由 `git -F` 读取，不经过批处理解析器。
+> `verify.cmd` / `init-git.cmd` / `push-github.cmd` 的**控制台输出故意用英文**：Windows 中文版 cmd 按 GBK(cp936) 解析批处理，UTF-8 文件里的中文会乱码，甚至可能"吞掉"紧跟其后的引号导致命令参数错位。需要中文说明时，写进本文档与代码注释，不要写进 `.cmd`。`init-git.cmd` 的首次提交信息是内置的英文默认值，批处理不解析任何提交文件。
 
 **一条桥接链：**
 
@@ -164,7 +162,7 @@ dir-navigator/
 ## 本地自检
 
 ```bat
-init-git.cmd    :: 首次：git init + 首次提交（提交信息读 tools/commit-msg.txt）
+init-git.cmd    :: 首次：git init + 首次提交
 verify.cmd      :: 每次改动后：静态自检（需要 Node.js）
 ui-check.cmd    :: 需要时：自动 UI 自检（Node.js 22+ 与 Chrome/Edge）
 ```

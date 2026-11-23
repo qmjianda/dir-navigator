@@ -22,7 +22,7 @@ if errorlevel 1 (echo [x] git add failed. & exit /b 1)
 git diff --cached --quiet
 if not errorlevel 1 (echo [i] nothing to commit & echo [OK] done. & exit /b 0)
 
-if exist "tools\commit-msg.txt" (git commit -q -F "tools\commit-msg.txt") else (git commit -q -m "Initial commit: DirNavigator uTools plugin")
+git commit -q -m "Initial commit: DirNavigator uTools plugin"
 if errorlevel 1 (echo [x] git commit failed. & exit /b 1)
 echo [i] committed
 
