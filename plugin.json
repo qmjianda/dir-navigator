@@ -5,13 +5,13 @@
   "features": [
     {
       "code": "dirnav",
-      "description": "书签锚点 + 分栏下钻，三秒打开常用目录，告别记路径",
-      "cmds": ["folders", "目录导航", "文件夹导航", "dirnav", "书签栏"],
+      "description": "常用文件夹收藏成书签，像访达一样分栏浏览，点两下就到",
+      "cmds": ["folders", "文件夹书签", "书签栏", "目录导航", "文件夹导航"],
       "platform": ["win32"]
     },
     {
       "code": "dirnav-collect",
-      "description": "把当前资源管理器文件夹加入瞬径书签并定位",
+      "description": "把当前资源管理器文件夹加入书签并定位",
       "mainHide": true,
       "cmds": [
         "收藏当前文件夹",
@@ -27,12 +27,12 @@
     },
     {
       "code": "dirnav-open",
-      "description": "在瞬径中打开所选文件夹或文件",
+      "description": "在文件夹书签中打开所选文件夹或文件",
       "mainHide": true,
       "cmds": [
         {
           "type": "files",
-          "label": "用瞬径打开",
+          "label": "用文件夹书签打开",
           "minLength": 1,
           "maxLength": 1
         }
