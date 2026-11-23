@@ -43,11 +43,13 @@ dir-navigator/
 ├── demo-services.js  # 演示桥接：浏览器直开 app.html 时用内存目录树顶替真实 fs
 ├── verify.cmd        # 静态自检入口（双击运行，调用 tools/verify.js）
 ├── ui-check.cmd      # 自动 UI 自检入口（headless Chrome + CDP，调用 tools/ui-check.js）
+├── pack.cmd          # 打包入口：生成只含运行时文件的 dist/（调用 tools/pack.js）
 ├── init-git.cmd      # git 初始化 + 首次提交（一次性）
 ├── push-github.cmd   # 建仓并推送到 GitHub（gh 或手动建空仓两种路径）
 ├── tools/
 │   ├── verify.js     # 静态自检脚本（需 Node.js）
-│   └── ui-check.js   # 自动 UI 自检：真实浏览器点击 + 断言（需 Node.js 22+/Chrome）
+│   ├── ui-check.js   # 自动 UI 自检：真实浏览器点击 + 断言（需 Node.js 22+/Chrome）
+│   └── pack.js       # 打包脚本：复制运行时文件到 dist/ 并做清单、资源、语法检查
 ├── docs/
 │   ├── screenshot.png# 自动 UI 自检生成的界面截图
 │   ├── logo-source.svg# 图标矢量源文件（改图标后重新导出 logo.png）
@@ -156,7 +158,15 @@ dir-navigator/
 
 ## 打包 / 发布
 
-开发完成、验证通过后，用 uTools 开发者工具的 **打包** 功能导出 `.upx` 插件包，即可分享或提交插件市场。市场文案（名称、简介、关键词、详情页）见 [`docs/market-listing.md`](docs/market-listing.md)。
+uTools 打包会把**所选目录里的所有文件**塞进 `.upx`。直接选项目根目录，`docs/`、`tools/`、`.git/`、`README.md` 都会跟着进包——体积变大，审核也要多看一堆无关文件。所以先导出运行时文件：
+
+```bat
+pack.cmd        :: 生成 dist/（node tools/pack.js）
+```
+
+`dist/` 只包含 8 个运行时文件：`plugin.json`、`logo.png`、`app.html`、`app.css`、`app.js`、`app-preload.js`、`bookmark-store.js`、`demo-services.js`。脚本会顺带检查：清单字段与 `main`/`preload`/`logo` 指向、`app.html` 的资源引用、图标是不是 256×256 PNG、JS 语法、以及有没有残留的 `docs/`、`tools/`、本机绝对路径引用。`node tools/pack.js --list` 只打印清单，不落盘。
+
+然后用 uTools 开发者工具 **载入本地插件 → 选择 `dist/` → 打包**，导出 `.upx` 即可分享或提交插件市场。市场文案（名称、简介、关键词、详情页）见 [`docs/market-listing.md`](docs/market-listing.md)。`dist/` 已在 `.gitignore` 中，属于构建产物，不必提交。
 
 ---
 
@@ -172,7 +182,7 @@ ui-check.cmd    :: 需要时：自动 UI 自检（Node.js 22+ 与 Chrome/Edge）
 
 `tools/verify.js` 覆盖：必需文件齐全、`plugin.json` 字段合法性（`main` 直接指向 `app.html`、`preload` 指向 `app-preload.js`、`dirnav-collect` 的 `mainHide` 与 `explorer.exe` 窗口匹配、`files.fileType` 陷阱）、六个 JS 文件的语法编译、`app.html` 的 `id` 与 `app.js` 里 `$("#id")` 选择器一一对应、SVG `<symbol>` 与 `icon()`／`href="#i-*"` 引用对应、`services` 接口在真实桥接（`app-preload.js`）与演示桥接（`demo-services.js`）之间的一致性、CSS 括号与 `var()` 变量声明、编码卫生（BOM／混用换行），以及历史 bug 的回归守卫（不再自建独立窗口、入口队列投递、收藏后打开导航器而不是退出、`window.__dirnav` 调试钩子、`clearFilter`、`prevChainLen`、过滤后刷新状态栏、导航前清理单击定时器、拖动列宽的持久化与样式、收藏去重）。
 
-当前静态自检为 **75 项**，全部通过。
+当前静态自检为 **76 项**，全部通过。
 
 `tools/ui-check.js` 是**零依赖**的真实浏览器自检：用 Node 22 内置的 `WebSocket` 直连 Chrome DevTools Protocol，以 headless 模式打开 `app.html`（走演示桥接），注入测试助手后用 `Input.dispatchMouseEvent` 发真实鼠标事件，覆盖上面人工清单里的主要路径——启动态、书签导航、Miller 下钻、面包屑回跳、上一级、过滤与「筛选命中 N 项」、`Esc` 清过滤、键盘选择/打开/上钻/下钻、拖动列边调宽（宽度变化、相邻列不受影响、重新进入与刷新后保留、双击复位、最小宽度）、右键菜单、添加书签（含「此电脑」视图不预填 `__DRIVES__` 哨兵）、双击书签、设置持久化、快速收藏（一键入栏、默认命名、重复拦截、Shift 命名、读不到路径的兜底提示）、以及“点目录后立刻切书签不会被 250ms 旧定时器带偏”的竞态守卫。跑完把界面截图写到 `docs/screenshot.png`。
 

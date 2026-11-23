@@ -101,6 +101,7 @@
 
 - 截图：`docs/screenshot.png`（1024×585，`ui-check.cmd` 自动生成）。发布表单建议至少传 1 张；最好再补一屏真实目录——演示数据看起来像"假页面"，审核和用户都不喜欢。
 - 图标：`logo.png`（256×256 PNG）。uTools 清单只接受 PNG；换图标后从 `docs/logo-source.svg` 重新导出同名文件。
+- 打包：`pack.cmd`（或 `node tools/pack.js`）把 8 个运行时文件导出到 `dist/`，再用开发者工具选择 `dist/` 打包成 `.upx`。
 
 ## 7. 发布前检查
 

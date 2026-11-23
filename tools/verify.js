@@ -8,7 +8,7 @@
  * 检查内容：
  *   1. 必需文件齐全
  *   2. plugin.json 结构与 uTools 合法字段（含 files 指令 fileType 陷阱）
- *   3. 六个 JS 文件的语法（vm.Script 编译，不执行）
+ *   3. 七个 JS 文件的语法（vm.Script 编译，不执行）
  *   4. app.html 的 id 与 app.js 里 $("#id") 选择器一一对应
  *   5. SVG 雪碧图 symbol 与 icon()/#i-xxx 引用对应
  *   6. services 接口三方一致（app.js 调用点 vs app-preload.js vs demo-services.js）
@@ -224,7 +224,7 @@ head("3. JS 语法（编译校验，不执行）");
 [
   "app-preload.js", "app.js", "demo-services.js",
   "bookmark-store.js",
-  "tools/verify.js", "tools/ui-check.js"
+  "tools/verify.js", "tools/ui-check.js", "tools/pack.js"
 ].forEach(function (f) {
   if (!fileExists(f)) { bad("文件不存在，无法校验: " + f); return; }
   const src = readText(f);
