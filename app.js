@@ -1,9 +1,11 @@
 // ============================================================
 // app.js —— 目录导航器渲染层
 // 职责：配置加载/持久化、书签 CRUD、置顶/拖动排序、面包屑、
-//       Miller 列下钻、过滤、键盘导航、右键菜单、设置、错误降级、
-//       session 恢复、?open&highlight 处理、驱动器视图。
-// 依赖：window.services（app-preload.js 暴露）。
+//       Miller 列下钻、过滤、排序、键盘导航、右键菜单、设置、错误降级、
+//       session 恢复、?open&highlight 处理、驱动器视图、入口目标排队。
+// 依赖：window.services（app-preload.js 暴露，version >= 2）。
+// 说明：preload 只提供原始 readdir/stat 等本地能力；隐藏项与噪音过滤、
+//       目录优先的自然排序、路径拆分都在本文件完成，方便单独测试与复用。
 // ============================================================
 
 (function () {
@@ -13,12 +15,24 @@
   const services = window.services;
   const DRIVES = (services && services.DRIVES_SENTINEL) || "__DRIVES__";
   const CONFIG_ID = "dirnav:config";
+  const MIN_SERVICE_VERSION = 2;
   const BOOKMARK_COLORS = ["#0067c0", "#c2395f", "#2e9e5b", "#d97706", "#7a5cd6", "#0e7490"];
   const MAX_ITEMS = 1000;       // 单列最多显示条数，超大目录做截断
   const DBLCLICK_MS = 250;      // 单击/双击消歧延迟
   const MIN_COL_W = 160;        // 拖动列边时的最小列宽
   const MAX_COL_W = 560;        // 拖动列边时的最大列宽
   const MAX_COL_WIDTHS = 80;    // 最多按目录记住多少条自定义列宽
+  const PEEK_DELAY = 280;       // 悬停列多久后自动展开，避免划过或拖列边时误触
+  const PEEK_RESTORE_DELAY = 160; // 移出列后延迟收起，给横向移动留缓冲
+  const PEEK_MAX_W = 720;       // 悬浮展开的最大列宽（只临时生效，不写配置）
+  const TIP_DELAY = 600;        // 文件名被截断时，悬停多久后显示 tooltip
+  const TIP_GAP = 6;            // tooltip 与行的间距
+
+  // Windows 资源管理器里默认不展示的噪音项（过滤在前端，preload 只读原始目录）
+  const DENYLIST = [
+    "DESKTOP.INI", "THUMBS.DB", "$RECYCLE.BIN", "SYSTEM VOLUME INFORMATION",
+    "RECYCLER", "PAGEFILE.SYS", "HIBERFIL.SYS", "SWAPFILE.SYS"
+  ];
 
   // ---------- DOM ----------
   const $ = function (sel) { return document.querySelector(sel); };
@@ -35,7 +49,7 @@
     settingsModal: $("#settingsModal"), setShowFiles: $("#setShowFiles"),
     setShowHidden: $("#setShowHidden"), setColWidth: $("#setColWidth"),
     setColWidthValue: $("#setColWidthValue"), setCancel: $("#setCancel"), setDone: $("#setDone"),
-    toast: $("#toast")
+    toast: $("#toast"), nameTip: $("#nameTip")
   };
 
   // ---------- 状态 ----------
@@ -49,7 +63,12 @@
   let clickTimer = null;        // 单击/双击消歧
   let navSeq = 0;               // 导航序号：丢弃快速连续导航的过期异步结果
   let toastTimer = null;
+  let lastPathTimer = null;     // lastPath 延迟写入：不阻塞点击后的渲染
   let colDrag = null;           // 正在拖动的列宽调整状态
+  let peekTimer = null;         // 悬停展开列的等待计时
+  let peekRestoreTimer = null;  // 移出列后的收起计时
+  let peekState = null;         // 当前临时展开的列 { colEl, prevWidth, prevFlex }
+  let tipTimer = null;          // 文件名 tooltip 的延迟计时
   let appReady = false;         // 配置加载完、可以安全导航
   let queuedEntry = null;       // 初始化期间到达的入口目标
 
@@ -63,16 +82,131 @@
     svg.appendChild(use);
     return svg;
   }
+
+  // ---------- 路径工具（Windows） ----------
+  // 统一成反斜杠；保留 UNC 前缀（\\server\share），去掉重复分隔符与末尾分隔符。
+  function normalizePath(p) {
+    if (p === DRIVES) return DRIVES;
+    let s = String(p == null ? "" : p).replace(/\//g, "\\");
+    const unc = s.indexOf("\\\\") === 0;
+    s = s.replace(/\\{2,}/g, "\\");
+    if (unc) s = "\\" + s; // 折叠后补回一个反斜杠，恢复 \\server\share
+    if (/^[A-Za-z]:\\$/.test(s)) return s;
+    return s.replace(/\\+$/, "");
+  }
+
+  function isAbsolutePath(p) {
+    return /^(?:[A-Za-z]:[\\/]|\\\\)/.test(String(p == null ? "" : p));
+  }
+
+  function joinPath(dir, name) {
+    const base = String(dir == null ? "" : dir);
+    if (!base) return String(name == null ? "" : name);
+    if (/[\\/]$/.test(base)) return base + name;
+    return base + "\\" + name;
+  }
+
+  /**
+   * 把绝对路径拆成逐级片段，供面包屑和「向上一级」使用。
+   * 例：C:\Users\you\Work -> [{name:"C:\",path:"C:\"}, ..., {name:"Work",...}]
+   */
+  function splitPath(p) {
+    const norm = normalizePath(p);
+    if (!norm || norm === DRIVES) return [];
+    let root = "";
+    let rest = "";
+    const drive = /^([A-Za-z]:\\)(.*)$/.exec(norm);
+    const unc = /^(\\\\[^\\]+\\[^\\]+)\\?(.*)$/.exec(norm);
+    if (drive) {
+      root = drive[1];
+      rest = drive[2];
+    } else if (unc) {
+      root = unc[1] + "\\";
+      rest = unc[2];
+    } else {
+      return [{ name: norm, path: norm }];
+    }
+
+    const parts = [{ name: root, path: root }];
+    let acc = root;
+    rest.split("\\").forEach(function (seg) {
+      if (!seg) return;
+      acc = joinPath(acc, seg);
+      parts.push({ name: seg, path: acc });
+    });
+    return parts;
+  }
+
   function basename(p) {
     if (p === DRIVES) return "此电脑";
-    if (/^[A-Za-z]:[\\/]?$/.test(p)) return p;
-    const s = String(p).replace(/[\\/]+$/, "");
-    const i = Math.max(s.lastIndexOf("\\"), s.lastIndexOf("/"));
+    const norm = normalizePath(p);
+    if (/^[A-Za-z]:\\$/.test(norm)) return norm;
+    const s = norm.replace(/\\+$/, "");
+    const i = s.lastIndexOf("\\");
     return i >= 0 ? s.slice(i + 1) : s;
   }
+
   // 路径比较用（大小写不敏感、忽略末尾分隔符）
   function normPath(p) {
-    return String(p || "").replace(/[\\/]+$/, "").toLowerCase();
+    return normalizePath(p).replace(/\\+$/, "").toLowerCase();
+  }
+
+  // 自然排序（数字感知、大小写不敏感），贴近资源管理器的排序习惯
+  function naturalCompare(a, b) {
+    return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
+  }
+
+  function isDenylisted(name) {
+    return DENYLIST.indexOf(String(name).toUpperCase()) >= 0;
+  }
+
+  // 目录优先，再按自然序；驱动器也走同一套逻辑
+  function sortDirItems(items) {
+    return items.slice().sort(function (a, b) {
+      return (Number(b.isDir) - Number(a.isDir)) ||
+        naturalCompare(a.name, b.name) ||
+        String(a.name).localeCompare(String(b.name));
+    });
+  }
+
+  // ---------- 启动失败提示 ----------
+  // 桥接层缺失时直接说明原因，绝不回退到模拟数据。
+  function showFatal(title, detail) {
+    const box = document.createElement("div");
+    box.style.cssText = "max-width:560px;margin:72px auto;padding:26px 30px;" +
+      "border:1px solid #e1e3e8;border-radius:12px;background:#fff;" +
+      "font-family:'Segoe UI','Microsoft YaHei',sans-serif;line-height:1.75;color:#242424";
+    const h = document.createElement("div");
+    h.style.cssText = "font-size:17px;font-weight:600;color:#c42b1c;margin-bottom:10px";
+    h.textContent = title;
+    const d = document.createElement("div");
+    d.style.cssText = "font-size:13px;color:#4b4f56;white-space:pre-wrap";
+    d.textContent = detail;
+    box.appendChild(h);
+    box.appendChild(d);
+    document.body.innerHTML = "";
+    document.body.appendChild(box);
+  }
+
+  function bridgeReady() {
+    if (!services) {
+      showFatal("桥接层加载失败",
+        "没有收到 window.services，本插件无法访问文件系统。\n\n" +
+        "请通过 uTools 打开本插件（关键词 folders），或重新安装插件。\n" +
+        "如果你是在浏览器里直接双击 app.html，这条提示是预期的——" +
+        "发行版不内置任何模拟数据，开发预览请用仓库里的 demo-preview 脚本。");
+      return false;
+    }
+    if (typeof services.readDir !== "function" ||
+        typeof services.saveConfig !== "function" ||
+        typeof services.version !== "number" ||
+        services.version < MIN_SERVICE_VERSION) {
+      showFatal("桥接层版本不匹配",
+        "当前 preload 提供的接口版本过旧或缺少必要方法，页面无法安全运行。\n" +
+        "请关闭窗口后在 uTools 开发者工具里重新载入插件，或重新安装最新版本。");
+      return false;
+    }
+    return true;
   }
   function uid() {
     return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -109,8 +243,12 @@
   function resetColWidth(colEl, path) {
     const map = config && config.settings.colWidths;
     if (map) delete map[normPath(path)];
+    // 双击恢复默认应当是“立刻”的，不跟随 hover 展开的过渡动画
+    colEl.classList.add("no-col-anim");
     colEl.style.width = "";
     colEl.style.flex = "";
+    void colEl.offsetWidth;
+    requestAnimationFrame(function () { colEl.classList.remove("no-col-anim"); });
     saveConfig();
   }
 
@@ -141,11 +279,14 @@
     rz.setAttribute("role", "separator");
     rz.setAttribute("aria-orientation", "vertical");
     rz.setAttribute("aria-label", "调整列宽");
+    // 伸手去拖列边时先把悬浮展开收回，避免边在指针下“跑掉”
+    rz.addEventListener("mouseenter", cancelHoverImmediately);
     rz.addEventListener("pointerdown", function (e) {
       if (e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
       if (colDrag) endColDrag();
+      cancelHoverImmediately();
       hideContextMenu();
       const w = Math.round(colEl.getBoundingClientRect().width);
       colDrag = { colEl: colEl, path: col.path, startX: e.clientX, startW: w, width: w, moved: false };
@@ -158,9 +299,162 @@
     rz.addEventListener("dblclick", function (e) {
       e.preventDefault();
       e.stopPropagation();
+      cancelHoverImmediately();
       resetColWidth(colEl, col.path);
     });
     return rz;
+  }
+
+  // ---------- 悬浮展开列 / 文件名 tooltip ----------
+  // 悬浮只临时改列宽，不写入 colWidths；鼠标移开或重新渲染即恢复。
+  function currentColWidth(colEl) {
+    const inline = parseInt(colEl.style.width, 10);
+    if (!isNaN(inline)) return inline;
+    return Math.round(colEl.getBoundingClientRect().width);
+  }
+
+  // 返回该列为了完整显示文件名所需要的宽度；没有截断时返回 0。
+  // scrollWidth 不受当前列宽影响，因此展开动画进行中也能准确测量。
+  function naturalColWidth(colEl) {
+    let need = 0;
+    const names = colEl.querySelectorAll(".col-item .name");
+    for (let i = 0; i < names.length; i++) {
+      const nm = names[i];
+      const item = nm.parentElement;
+      if (!item || !item.offsetWidth) continue;
+      if (nm.scrollWidth <= nm.clientWidth + 1) continue;
+      const w = nm.scrollWidth + (item.offsetWidth - nm.clientWidth);
+      if (w > need) need = w;
+    }
+    return need;
+  }
+
+  function clearPeekTimers() {
+    clearTimeout(peekTimer);
+    peekTimer = null;
+    clearTimeout(peekRestoreTimer);
+    peekRestoreTimer = null;
+  }
+
+  function restorePeek(instant) {
+    clearTimeout(peekRestoreTimer);
+    peekRestoreTimer = null;
+    if (!peekState) return;
+    const st = peekState;
+    peekState = null;
+    hideNameTip();
+    if (!st.colEl || !st.colEl.isConnected) return;
+    if (instant) st.colEl.classList.add("no-col-anim");
+    st.colEl.style.width = st.prevWidth;
+    st.colEl.style.flex = st.prevFlex;
+    if (instant) {
+      // 强制先落回基础宽度，再恢复过渡，避免从展开宽度慢慢收回
+      void st.colEl.offsetWidth;
+      requestAnimationFrame(function () { st.colEl.classList.remove("no-col-anim"); });
+    }
+  }
+
+  function schedulePeek(colEl) {
+    // 回到同一列时取消收起；切到别的列则让旧列的收起计时继续走，
+    // 避免“A→B 快速划过、B 还没展开就离开”时 A 永远停在大宽度。
+    if (peekState && peekState.colEl === colEl) {
+      clearTimeout(peekRestoreTimer);
+      peekRestoreTimer = null;
+    }
+    clearTimeout(peekTimer);
+    peekTimer = setTimeout(function () {
+      peekTimer = null;
+      if (!colEl.isConnected || colDrag) return;
+      if (!els.overlay.classList.contains("hidden")) return;
+      if (!els.ctxMenu.classList.contains("hidden")) return;
+      // 指针停在列边上时不要触发：用户多半是来调宽度的
+      if (colEl.querySelector(".col-resizer:hover")) return;
+      const need = naturalColWidth(colEl);
+      if (!need) return;
+      const base = currentColWidth(colEl);
+      if (need <= base + 4) return;
+      const colRect = colEl.getBoundingClientRect();
+      const wrapRect = els.columns.getBoundingClientRect();
+      const avail = Math.floor(wrapRect.right - colRect.left - 16);
+      const target = Math.min(PEEK_MAX_W, avail, Math.ceil(need) + 8);
+      if (!(target > base + 4)) return;
+      // 只保留一个临时展开列；切换列时立即收起旧的，避免两列同时撑开
+      if (peekState && peekState.colEl !== colEl) restorePeek(true);
+      peekState = {
+        colEl: colEl,
+        prevWidth: colEl.style.width,
+        prevFlex: colEl.style.flex
+      };
+      setColWidth(colEl, target);
+    }, PEEK_DELAY);
+  }
+
+  function schedulePeekRestore(colEl) {
+    clearTimeout(peekTimer);
+    peekTimer = null;
+    if (!peekState || peekState.colEl !== colEl) return;
+    clearTimeout(peekRestoreTimer);
+    peekRestoreTimer = setTimeout(function () {
+      peekRestoreTimer = null;
+      restorePeek(false);
+    }, PEEK_RESTORE_DELAY);
+  }
+
+  // 列马上要重建：只清状态，不再操作即将移除的 DOM
+  function resetHoverState() {
+    clearPeekTimers();
+    peekState = null;
+    hideNameTip();
+  }
+
+  function cancelHoverImmediately() {
+    clearTimeout(peekTimer);
+    peekTimer = null;
+    restorePeek(true);
+    hideNameTip();
+  }
+
+  function hideNameTip() {
+    clearTimeout(tipTimer);
+    tipTimer = null;
+    if (!els.nameTip) return;
+    els.nameTip.classList.remove("show");
+    els.nameTip.setAttribute("aria-hidden", "true");
+  }
+
+  function showNameTip(rowEl, text) {
+    const tip = els.nameTip;
+    if (!tip || !text) return;
+    tip.textContent = text;
+    tip.classList.remove("show");
+    // 先放到左上角量出尺寸，再定位，避免从上一行位置滑过来
+    tip.style.left = "0px";
+    tip.style.top = "0px";
+    const tw = tip.offsetWidth;
+    const th = tip.offsetHeight;
+    const r = rowEl.getBoundingClientRect();
+    let left = r.left + 8;
+    left = Math.max(8, Math.min(left, window.innerWidth - tw - 8));
+    let top = r.bottom + TIP_GAP;
+    if (top + th > window.innerHeight - 8) top = r.top - th - TIP_GAP;
+    top = Math.max(8, top);
+    tip.style.left = Math.round(left) + "px";
+    tip.style.top = Math.round(top) + "px";
+    tip.classList.add("show");
+    tip.setAttribute("aria-hidden", "false");
+  }
+
+  function scheduleNameTip(rowEl, nameEl) {
+    hideNameTip();
+    tipTimer = setTimeout(function () {
+      tipTimer = null;
+      if (!rowEl.isConnected || !nameEl.isConnected) return;
+      if (nameEl.clientWidth <= 0) return;
+      // 悬浮展开可能已经让文件名完整显示，此时不再弹 tooltip
+      if (nameEl.scrollWidth <= nameEl.clientWidth + 1) return;
+      if (!els.overlay.classList.contains("hidden")) return;
+      showNameTip(rowEl, nameEl.textContent);
+    }, TIP_DELAY);
   }
 
   function toast(msg, isErr) {
@@ -178,34 +472,112 @@
   // ============================================================
   // 配置加载 / 持久化
   // ============================================================
+  function defaultSettings() {
+    return { showFiles: true, showHidden: false, colWidth: 212, lastPath: "", colWidths: {} };
+  }
+
+  // 读取时也收紧一次字段，避免历史脏数据把页面带崩；保存时 preload 还会再校验。
+  function normalizeSettings(raw) {
+    const out = defaultSettings();
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+    if (typeof raw.showFiles === "boolean") out.showFiles = raw.showFiles;
+    if (typeof raw.showHidden === "boolean") out.showHidden = raw.showHidden;
+    const width = parseInt(raw.colWidth, 10);
+    if (!isNaN(width)) out.colWidth = Math.max(MIN_COL_W, Math.min(MAX_COL_W, width));
+    if (typeof raw.lastPath === "string") out.lastPath = raw.lastPath;
+    if (raw.colWidths && typeof raw.colWidths === "object" && !Array.isArray(raw.colWidths)) {
+      Object.keys(raw.colWidths).slice(0, MAX_COL_WIDTHS).forEach(function (key) {
+        if (key === "__proto__" || key === "constructor" || key === "prototype") return;
+        const w = parseInt(raw.colWidths[key], 10);
+        if (!isNaN(w)) out.colWidths[key] = Math.max(MIN_COL_W, Math.min(MAX_COL_W, w));
+      });
+    }
+    return out;
+  }
+
+  function normalizeLoadedConfig(doc) {
+    const src = doc && typeof doc === "object" ? doc : {};
+    const anchors = [];
+    const seen = new Set();
+    (Array.isArray(src.anchors) ? src.anchors : []).forEach(function (a) {
+      if (!a || typeof a !== "object") return;
+      const pathValue = typeof a.path === "string" ? normalizePath(a.path) : "";
+      if (!pathValue || !isAbsolutePath(pathValue)) {
+        console.warn("[dirnav] 忽略路径无效的书签：" + (a && a.path));
+        return;
+      }
+      let id = typeof a.id === "string" && a.id.trim() ? a.id.trim() : uid();
+      while (seen.has(id)) id = uid();
+      seen.add(id);
+      anchors.push({
+        id: id,
+        name: typeof a.name === "string" ? a.name : "",
+        path: pathValue,
+        color: typeof a.color === "string" && /^#[0-9a-fA-F]{6}$/.test(a.color)
+          ? a.color : BOOKMARK_COLORS[0],
+        pinned: a.pinned === true,
+        order: typeof a.order === "number" && isFinite(a.order) ? a.order : anchors.length,
+        createdAt: typeof a.createdAt === "number" && isFinite(a.createdAt) ? a.createdAt : 0,
+        lastVisited: typeof a.lastVisited === "number" && isFinite(a.lastVisited) ? a.lastVisited : 0
+      });
+    });
+
+    return {
+      _id: CONFIG_ID,
+      version: 1,
+      anchors: anchors,
+      settings: normalizeSettings(src.settings)
+    };
+  }
+
   async function loadConfig() {
     let doc = null;
     try { doc = services.getConfig(); } catch (e) { doc = null; }
-    if (!doc || !Array.isArray(doc.anchors)) {
-      doc = {
-        _id: CONFIG_ID,
-        version: 1,
-        anchors: [],
-        settings: { showFiles: true, showHidden: false, colWidth: 212, lastPath: "" }
-      };
-      try { services.saveConfig(doc); } catch (e) { /* 忽略 */ }
-    }
-    doc.settings = Object.assign(
-      { showFiles: true, showHidden: false, colWidth: 212, lastPath: "" },
-      doc.settings || {}
-    );
-    config = doc;
+    const hadAnchors = !!(doc && Array.isArray(doc.anchors));
+    config = normalizeLoadedConfig(doc);
+    if (!hadAnchors) saveConfig(); // 首次运行/数据损坏：写入一份空配置作为基准
     applySettingsToUI();
   }
 
   function saveConfig() {
-    try { services.saveConfig(config); } catch (e) { /* 忽略 */ }
+    if (!config) return false;
+    // 立即保存（书签/设置/列宽）时，取消还没落盘的 lastPath 延迟保存。
+    if (lastPathTimer !== null) {
+      clearTimeout(lastPathTimer);
+      lastPathTimer = null;
+    }
+    try {
+      const res = services.saveConfig({ anchors: config.anchors, settings: config.settings });
+      if (res && res.ok) return true;
+      if (res && res.error) console.warn("[dirnav] 配置保存失败：" + res.error);
+      else console.warn("[dirnav] 配置保存失败（未知原因）");
+    } catch (e) {
+      console.warn("[dirnav] 配置保存异常：" + ((e && e.message) || String(e)));
+    }
+    return false;
+  }
+
+  // lastPath 只是「下次从哪继续」的提示，不需要在点击路径上同步写库。
+  // 延迟到渲染完成后再保存；关闭/刷新/隐藏窗口时用 flush 补一笔。
+  function scheduleSaveLastPath() {
+    if (lastPathTimer !== null) clearTimeout(lastPathTimer);
+    lastPathTimer = setTimeout(function () {
+      lastPathTimer = null;
+      saveConfig();
+    }, 200);
+  }
+
+  function flushPendingSave() {
+    if (lastPathTimer === null) return;
+    clearTimeout(lastPathTimer);
+    lastPathTimer = null;
+    saveConfig();
   }
 
   function markVisited(p) {
     if (!p) return;
     config.settings.lastPath = p;
-    saveConfig();
+    scheduleSaveLastPath();
   }
 
   function applySettingsToUI() {
@@ -332,7 +704,8 @@
     const seq = ++navSeq;
     clearTimeout(clickTimer);
     clickTimer = null;
-    const p = String(targetPath || "");
+    const p = targetPath === DRIVES ? DRIVES : normalizePath(targetPath);
+    if (!p) return;
     chain = [];
     selIndex = -1;
     clearFilter();
@@ -341,7 +714,7 @@
     } else {
       chain.push({ path: p, name: basename(p), items: [], error: null, truncated: 0 });
       // 记录书签访问时间
-      const a = config.anchors.find(function (x) { return x.path === p; });
+      const a = config.anchors.find(function (x) { return normPath(x.path) === normPath(p); });
       if (a) a.lastVisited = Date.now();
     }
     await loadColumn(0);
@@ -379,7 +752,7 @@
     }
     const cur = currentPath();
     if (!cur || cur === DRIVES) { renderColumns(); return; }
-    const parts = services.splitPath(cur);
+    const parts = splitPath(cur);
     if (parts.length > 1) {
       await navigateTo(parts[parts.length - 2].path);
     }
@@ -395,42 +768,99 @@
     openPath(cur);
   }
 
-  function openPath(p) {
+  // 打开路径：preload 统一做绝对路径/存在性校验，可执行文件由 preload 原生确认。
+  async function openPath(p) {
     if (!p) return;
-    // shellOpenPath 没有返回值，无法用返回值判断成败：先 stat 预检，
-    // 路径不存在时给出明确提示，避免"点了没反应"。
-    let st = null;
-    try { st = services.stat(p); } catch (e) { st = null; }
-    if (!st || !st.exists) { toast("路径不存在或已失效：" + p, true); return; }
+    let res;
     try {
-      services.openPath(p);
+      res = services.openPath(p);
     } catch (e) {
       toast("打开失败：" + ((e && e.message) || String(e)), true);
+      return;
+    }
+    if (!res || res.ok !== false) return;
+
+    if (res.reason === "need-confirm") {
+      if (typeof services.confirmOpen !== "function") {
+        toast("当前桥接层不支持安全确认，已阻止打开可执行文件", true);
+        return;
+      }
+      try {
+        // preload 自己弹原生确认框；渲染层无法用布尔值绕过。
+        res = await services.confirmOpen(p);
+      } catch (e) {
+        toast("打开失败：" + ((e && e.message) || String(e)), true);
+        return;
+      }
+      if (res && res.ok === true) return;
+      if (!res) {
+        toast("打开失败：桥接层没有返回确认结果", true);
+        return;
+      }
+      if (res.reason === "cancelled") return;
+    }
+
+    if (res.reason === "missing") {
+      toast("路径不存在或已失效：" + (res.path || p), true);
+      return;
+    }
+    toast("打开失败：" + (res.message || "无法打开该路径"), true);
+  }
+
+  // 在资源管理器中定位；失败时给出明确提示，避免「点了没反应」。
+  function revealItem(p) {
+    if (!p) return;
+    let res;
+    try {
+      res = services.showItem(p);
+    } catch (e) {
+      toast("定位失败：" + ((e && e.message) || String(e)), true);
+      return;
+    }
+    if (res && res.ok === false) {
+      toast("定位失败：" + (res.message || "路径不存在或已失效"), true);
     }
   }
 
-  // 加载第 idx 列的内容
+  // 加载第 idx 列的内容：readDir 只给原始条目，过滤/排序/拼路径都在这里做。
   async function loadColumn(idx) {
     const col = chain[idx];
     if (!col) return;
     col.error = null;
     col.truncated = 0;
     try {
-      const res = services.listDir(col.path, {
-        showHidden: config.settings.showHidden,
-        showFiles: config.settings.showFiles
-      });
-      if (res && res.ok) {
-        col.items = res.items || [];
-        if (col.items.length > MAX_ITEMS) {
-          col.truncated = col.items.length - MAX_ITEMS;
-          col.items = col.items.slice(0, MAX_ITEMS);
-        }
-      } else if (res) {
-        col.error = res.message || "无法访问该目录";
-      } else {
-        col.error = "未知错误";
+      const res = col.path === DRIVES
+        ? { ok: true, items: services.listDrives() }
+        : services.readDir(col.path, { files: config.settings.showFiles !== false });
+      if (!res || !res.ok) {
+        col.error = (res && res.message) || "无法访问该目录";
+        return;
       }
+
+      const settings = config.settings;
+      let items = (res.items || []).map(function (raw) {
+        return {
+          name: String(raw.name == null ? "" : raw.name),
+          isDir: !!raw.isDir,
+          isFile: !!raw.isFile,
+          isLink: !!raw.isLink,
+          isDrive: !!raw.isDrive,
+          path: raw.path ? normalizePath(raw.path) : joinPath(col.path, raw.name)
+        };
+      }).filter(function (it) {
+        if (!it.name) return false;
+        if (!settings.showFiles && it.isFile) return false;
+        if (!settings.showHidden && it.name.charAt(0) === ".") return false;
+        if (!settings.showHidden && isDenylisted(it.name)) return false;
+        return true;
+      });
+
+      items = sortDirItems(items);
+      if (items.length > MAX_ITEMS) {
+        col.truncated = items.length - MAX_ITEMS;
+        items = items.slice(0, MAX_ITEMS);
+      }
+      col.items = items;
     } catch (e) {
       col.error = (e && e.message) || String(e);
     }
@@ -473,6 +903,7 @@
   let prevChainLen = 0;
   function renderColumns() {
     const wrap = els.columns;
+    resetHoverState();
     wrap.innerHTML = "";
     if (!chain.length) {
       els.emptyState.classList.remove("hidden");
@@ -523,6 +954,9 @@
 
       colEl.appendChild(list);
       colEl.appendChild(buildColResizer(colEl, col));
+      // 悬停列：稍作停留后临时展开，完整显示最长的文件名
+      colEl.addEventListener("mouseenter", function () { schedulePeek(colEl); });
+      colEl.addEventListener("mouseleave", function () { schedulePeekRestore(colEl); });
       wrap.appendChild(colEl);
     });
 
@@ -545,6 +979,10 @@
     name.textContent = item.name;
     el.appendChild(ic);
     el.appendChild(name);
+
+    // 文件名被截断时，悬停片刻显示完整名称（展开后仍放不下才出现）
+    el.addEventListener("mouseenter", function () { scheduleNameTip(el, name); });
+    el.addEventListener("mouseleave", hideNameTip);
 
     el.addEventListener("click", function () {
       clearTimeout(clickTimer);
@@ -574,7 +1012,7 @@
       bc.appendChild(makeCrumb("此电脑", DRIVES, true, true));
       return;
     }
-    const parts = services.splitPath(lastPath);
+    const parts = splitPath(lastPath);
     const rootPath = chain[0].path;
     parts.forEach(function (seg, i) {
       const isRoot = seg.path === rootPath;
@@ -688,6 +1126,7 @@
   // ============================================================
   function openContextMenu(e, target) {
     e.preventDefault();
+    hideNameTip();
     contextTarget = target;
     const menu = els.ctxMenu;
     menu.innerHTML = "";
@@ -728,20 +1167,20 @@
     if (target.kind === "dir") {
       items.push({ label: "打开", iconId: "i-folder", action: function () { descend(target.item, target.colIndex); } });
       items.push({ label: "在资源管理器中打开", iconId: "i-open", action: function () { openPath(target.item.path); } });
-      items.push({ label: "在资源管理器中定位", iconId: "i-open", action: function () { services.showItem(target.item.path); } });
+      items.push({ label: "在资源管理器中定位", iconId: "i-open", action: function () { revealItem(target.item.path); } });
       items.push("---");
       items.push({ label: "复制路径", iconId: "i-copy", action: function () { services.copyText(target.item.path); toast("已复制路径"); } });
       items.push({ label: "添加为书签", iconId: "i-plus", action: function () { openBookmarkModal(null, target.item.path, target.item.name); } });
     } else if (target.kind === "file") {
       items.push({ label: "打开", iconId: "i-open", action: function () { openPath(target.item.path); } });
-      items.push({ label: "在资源管理器中定位", iconId: "i-open", action: function () { services.showItem(target.item.path); } });
+      items.push({ label: "在资源管理器中定位", iconId: "i-open", action: function () { revealItem(target.item.path); } });
       items.push("---");
       items.push({ label: "复制路径", iconId: "i-copy", action: function () { services.copyText(target.item.path); toast("已复制路径"); } });
     } else if (target.kind === "bookmark") {
       const a = target.anchor;
       items.push({ label: "打开", iconId: "i-folder", action: function () { navigateTo(a.path); } });
       items.push({ label: "在资源管理器中打开", iconId: "i-open", action: function () { openPath(a.path); } });
-      items.push({ label: "在资源管理器中定位", iconId: "i-open", action: function () { services.showItem(a.path); } });
+      items.push({ label: "在资源管理器中定位", iconId: "i-open", action: function () { revealItem(a.path); } });
       items.push("---");
       items.push({ label: "复制路径", iconId: "i-copy", action: function () { services.copyText(a.path); toast("已复制路径"); } });
       items.push({ label: "编辑", iconId: "i-edit", action: function () { openBookmarkModal(a.id); } });
@@ -798,8 +1237,13 @@
   }
 
   function saveBookmarkFromModal() {
-    const p = els.bmPath.value.trim();
-    if (!p) { els.bmPathHint.textContent = "请输入路径"; return; }
+    const raw = els.bmPath.value.trim();
+    if (!raw) { els.bmPathHint.textContent = "请输入路径"; return; }
+    if (!isAbsolutePath(raw)) {
+      els.bmPathHint.textContent = "请输入绝对路径，例如 C:\\Users\\you\\Work";
+      return;
+    }
+    const p = normalizePath(raw);
     let st;
     try { st = services.stat(p); } catch (e) { st = { exists: false }; }
     if (!st || !st.exists || !st.isDir) {
@@ -846,16 +1290,21 @@
 
   // 把当前资源管理器目录直接加入书签；openNamedModal 为 true 时保留命名弹窗
   async function collectCurrentFolderBookmark(openNamedModal) {
-    let p = "";
-    try { p = await services.getCurrentFolder(); } catch (e) { p = ""; }
-    p = String(p || "").trim();
+    let raw = "";
+    try { raw = await services.getCurrentFolder(); } catch (e) { raw = ""; }
+    const p = normalizePath(String(raw == null ? "" : raw).trim());
 
     if (openNamedModal) {
-      openBookmarkModal(null, p, p ? basename(p) : "");
+      const valid = p && isAbsolutePath(p) ? p : "";
+      openBookmarkModal(null, valid, valid ? basename(valid) : "");
       return;
     }
     if (!p) {
       toast("未能获取当前资源管理器目录（请先打开一个资源管理器窗口）", true);
+      return;
+    }
+    if (!isAbsolutePath(p)) {
+      toast("当前路径不是有效文件夹", true);
       return;
     }
 
@@ -913,6 +1362,7 @@
   // 弹层通用
   // ============================================================
   function showOverlay(modal) {
+    cancelHoverImmediately();
     els.overlay.classList.remove("hidden");
     els.bookmarkModal.classList.add("hidden");
     els.settingsModal.classList.add("hidden");
@@ -973,14 +1423,26 @@
       if (!els.ctxMenu.classList.contains("hidden") && !els.ctxMenu.contains(e.target)) hideContextMenu();
     });
     document.addEventListener("keydown", onKeydown);
-    window.addEventListener("resize", function () { hideContextMenu(); });
+    // 悬停交互只服务于鼠标阅读：点击、滚动、窗口失焦、离开页面时收起
+    document.addEventListener("pointerdown", hideNameTip, true);
+    document.documentElement.addEventListener("mouseleave", hideNameTip);
+    window.addEventListener("blur", hideNameTip);
+    els.columns.addEventListener("scroll", hideNameTip, true);
+    window.addEventListener("resize", function () {
+      hideContextMenu();
+      cancelHoverImmediately();
+    });
+    // 延迟保存的 lastPath 在刷新/关闭/窗口隐藏前补写，避免丢掉最后访问目录。
+    window.addEventListener("pagehide", flushPendingSave);
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "hidden") flushPendingSave();
+    });
   }
 
   function closeWindow() {
-    // 演示模式没有真实窗口可关，给个提示避免「按了没反应」
-    if (services.demo) { toast("演示模式：真实插件中按 Esc 会关闭窗口"); return; }
-    // 主界面现在运行在 uTools 主窗口里，outPlugin 才会真正收起页面；
+    // 主界面运行在 uTools 主窗口里，outPlugin 才会真正收起页面；
     // window.close() 在 BrowserView 里不可靠，放在最后兜底。
+    flushPendingSave();
     if (typeof services.exitPlugin === "function") { services.exitPlugin(); return; }
     try { window.close(); } catch (e) { /* 忽略 */ }
   }
@@ -1037,50 +1499,49 @@
   // ============================================================
   // 启动
   // ============================================================
-  async function init() {
-    if (!services) {
-      document.body.innerHTML = '<div style="padding:40px;font-family:Segoe UI;color:#c42b1c;">桥接层加载失败：请通过 uTools 插件入口打开本窗口。</div>';
+  // 入口目标排队在页面侧完成：preload 只负责在「还没有监听者」时暂存
+  // 最新一次目标，页面就绪后再用 takePendingEntry 取走。
+  function handleEntry(entry) {
+    if (!entry || !entry.path) return;
+    if (!appReady) {
+      queuedEntry = entry;
       return;
     }
+    runEntry(entry).catch(function () { /* navigateTo 自身已把错误显示在列里 */ });
+  }
+
+  async function runEntry(entry) {
+    // 全局收藏指令会直接改 utools.db；页面里的 config 可能已过期，
+    // 先重读再导航，避免随后的 markVisited 用旧配置覆盖掉新书签。
+    if (entry.refresh) {
+      await loadConfig();
+      buildSwatches();
+      renderBookmarks();
+    }
+    await navigateTo(entry.path, entry.highlight || null);
+  }
+
+  async function init() {
+    if (!bridgeReady()) return;
     bindEvents();
 
     // 入口目标可能早于 init 到达（onPluginEnter 先于页面配置加载），
-    // 先注册监听并排队，等 loadConfig 完成后按“入口优先”导航。
-    if (typeof services.onEntry === "function") {
-      services.onEntry(function (entry) {
-        if (!entry || !entry.path) return;
-        if (!appReady) {
-          queuedEntry = entry;
-          return;
-        }
-        (async function () {
-          // 全局收藏指令会直接改 utools.db；页面里的 config 可能已过期，
-          // 先重读再导航，避免随后的 markVisited 用旧配置覆盖掉新书签。
-          if (entry.refresh) {
-            await loadConfig();
-            buildSwatches();
-            renderBookmarks();
-          }
-          await navigateTo(entry.path, entry.highlight || null);
-        })().catch(function () { /* 忽略 */ });
-      });
-    }
+    // 先注册监听并把初始化期间的目标排进 queuedEntry。
+    if (typeof services.onEntry === "function") services.onEntry(handleEntry);
 
     await loadConfig();
     buildSwatches();
     renderBookmarks();
     appReady = true;
 
-    const initialEntry = queuedEntry;
+    // 页面注册监听之前到达的入口已被 preload 暂存，这里取走并统一走 runEntry。
+    const pending = typeof services.takePendingEntry === "function"
+      ? services.takePendingEntry() : null;
+    const initialEntry = queuedEntry || pending;
     queuedEntry = null;
+
     if (initialEntry && initialEntry.path) {
-      // 入口可能来自全局收藏：先重读配置，保证左栏包含刚写入的书签。
-      if (initialEntry.refresh) {
-        await loadConfig();
-        buildSwatches();
-        renderBookmarks();
-      }
-      await navigateTo(initialEntry.path, initialEntry.highlight || null);
+      await runEntry(initialEntry);
       return;
     }
 
@@ -1109,14 +1570,10 @@
       Promise.resolve(navigateTo(p, highlight || null)).catch(function () { /* 忽略 */ });
     }
   };
-  // 演示桥接层复用同一套 toast 视觉
+  // 开发用演示桥接（仅开发仓库）复用同一套 toast 视觉
   window.__dirnavToast = toast;
 
   init().catch(function (e) {
-    const box = document.createElement("div");
-    box.style.cssText = "padding:40px;font-family:Segoe UI;color:#c42b1c;line-height:1.6";
-    box.textContent = "初始化失败：" + ((e && e.message) || String(e));
-    document.body.innerHTML = "";
-    document.body.appendChild(box);
+    showFatal("初始化失败", (e && e.message) || String(e));
   });
 })();

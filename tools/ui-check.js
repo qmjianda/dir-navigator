@@ -9,10 +9,12 @@
  * 用法：
  *   node tools/ui-check.js                    # 只跑断言
  *   node tools/ui-check.js --screenshot=docs/screenshot.png
+ *   node tools/ui-check.js --hover-shot=docs/screenshot-hover.png
  *   CHROME_PATH=/path/to/chrome node tools/ui-check.js
  *
  * 说明：
- *   - 只测演示模式（demo-services.js 的内存目录树），不会碰真实磁盘；
+ *   - 只测开发演示桥接（tools/demo-services.js 的内存目录树），不会碰真实磁盘；
+ *     该文件不在发行包里，由本脚本在文档创建前通过 CDP 注入；
  *   - 找不到 Chrome/Edge 时打印 SKIP 并以 0 退出，方便无意调用时不阻塞；
  *   - 需要 Node 22+（全局 WebSocket）；本脚本不进 CI，避免 CI 依赖浏览器。
  */
@@ -35,6 +37,10 @@ const SHOT = path.resolve(
   ROOT,
   SHOT_ARG ? SHOT_ARG.slice("--screenshot=".length) : "docs/screenshot.png"
 );
+const HOVER_SHOT_ARG = process.argv.find(function (a) { return a.indexOf("--hover-shot=") === 0; });
+const HOVER_SHOT = HOVER_SHOT_ARG
+  ? path.resolve(ROOT, HOVER_SHOT_ARG.slice("--hover-shot=".length))
+  : null;
 
 const sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
 
@@ -271,6 +277,19 @@ async function main() {
       await sleep(180);
     }
 
+    async function moveMouse(x, y) {
+      await cdp.send("Input.dispatchMouseEvent", {
+        type: "mouseMoved", x: x, y: y, button: "none", buttons: 0
+      });
+    }
+
+    // app.html 不再引用 demo-services.js（发行包不允许演示代码）。
+    // UI 自检在文档创建前注入开发用模拟桥接，既跑完整交互，又不污染发行包。
+    const demoSource = fs.readFileSync(path.join(__dirname, "demo-services.js"), "utf8");
+    const demoScript = await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+      source: demoSource
+    });
+
     await cdp.send("Page.navigate", { url: APP_URL });
     check("app boots with demo bridge", await waitReady(12000));
 
@@ -322,6 +341,22 @@ async function main() {
         if (!el) return null;
         var r = el.getBoundingClientRect();
         return { x: r.left + r.width / 2, y: r.top + 20 };
+      },
+      itemPt: function (name) {
+        var el = this.item(name);
+        if (!el) return null;
+        var r = el.getBoundingClientRect();
+        return { x: r.left + Math.min(80, r.width / 2), y: r.top + r.height / 2 };
+      },
+      tip: function () {
+        var el = document.querySelector("#nameTip");
+        return { show: el.classList.contains("show"), text: el.textContent };
+      },
+      truncated: function (name) {
+        var el = this.item(name);
+        if (!el) return null;
+        var nm = el.querySelector(".name");
+        return nm ? nm.scrollWidth > nm.clientWidth + 1 : null;
       },
       dblResizer: function (i) {
         var el = document.querySelectorAll(".col-resizer")[i];
@@ -411,8 +446,10 @@ async function main() {
     await evaluate('document.querySelector("#upBtn").click()');
     check("向上一级 = C:\\Users\\you", await waitFor('__t.crumb() === "you"'),
       "crumb=" + (await evaluate("__t.crumb()")));
-    check("you 下有 Work 目录", (await evaluate("__t.names()")).indexOf("Work") >= 0,
-      JSON.stringify(await evaluate("__t.names()")));
+    const youNames = await evaluate("__t.names()");
+    check("默认隐藏点文件（.ssh）", youNames.indexOf(".ssh") < 0, JSON.stringify(youNames));
+    check("you 下有 Work 目录", youNames.indexOf("Work") >= 0,
+      JSON.stringify(youNames));
     await evaluate('__t.clickBm("Work")');
     await waitFor('__t.crumb() === "Work"');
 
@@ -462,6 +499,8 @@ async function main() {
     await evaluate('__t.clickItem("client-2024")');
     check("进入 client-2024 形成两列", await waitFor('__t.crumb() === "client-2024" && __t.cols() === 2'),
       "cols=" + (await evaluate("__t.cols()")));
+    const clientNames = await evaluate("__t.names()");
+    check("默认隐藏 .gitignore", clientNames.indexOf(".gitignore") < 0, JSON.stringify(clientNames));
     check("每列右边都有拖动条", (await evaluate("__t.resizers()")) === 2,
       "resizers=" + (await evaluate("__t.resizers()")));
     const w0 = await evaluate("__t.colWidths()");
@@ -504,6 +543,64 @@ async function main() {
     check("向左拖动时最小列宽 160px", w5[0] >= 158 && w5[0] <= 164, w5.join("/"));
     await evaluate('__t.clickCrumb("Work")');
     await waitFor('__t.crumb() === "Work"');
+
+    // -----------------------------------------------------------
+    section("6.5 长文件名：tooltip 与悬停展开列");
+    const LONG_NAME = "这是一个用于验证超长文件名在列宽展开到上限后仍然会被截断并显示悬浮提示的测试文件-2026-最终版.pdf";
+    const wWork = (await evaluate("__t.colWidths()"))[0];
+    const shortPt = await evaluate('__t.itemPt("client-2024")');
+    if (shortPt) await moveMouse(shortPt.x, shortPt.y);
+    await sleep(700);
+    check("列内文件名都放得下时不自动展开", (await evaluate("__t.colWidths()"))[0] === wWork,
+      "w=" + (await evaluate("__t.colWidths()"))[0] + " base=" + wWork);
+    check("短文件名不显示 tooltip", !(await evaluate("__t.tip()")).show,
+      JSON.stringify(await evaluate("__t.tip()")));
+
+    await evaluate('__t.clickItem("client-2025")');
+    await waitFor('__t.crumb() === "client-2025" && __t.cols() === 2');
+    const longRef = JSON.stringify(LONG_NAME);
+    check("展开前超长文件名被截断", await evaluate("__t.truncated(" + longRef + ")") === true);
+    const wBefore = await evaluate("__t.colWidths()");
+    const longPt = await evaluate("__t.itemPt(" + longRef + ")");
+    check("超长文件名行可命中", !!longPt, JSON.stringify(longPt));
+    if (longPt) await moveMouse(longPt.x, longPt.y);
+    await sleep(950);
+    const wPeek = await evaluate("__t.colWidths()");
+    check("悬停后所在列自动加宽", wPeek[1] >= wBefore[1] + 120,
+      wBefore.join("/") + " -> " + wPeek.join("/"));
+    const tip = await evaluate("__t.tip()");
+    const dims = await evaluate(`(function () {
+      var el = __t.item(${longRef});
+      var nm = el && el.querySelector(".name");
+      return nm ? { sw: nm.scrollWidth, cw: nm.clientWidth, ow: el.offsetWidth } : null;
+    })()`);
+    check("展开到上限后 tooltip 显示完整文件名", tip.show && tip.text === LONG_NAME,
+      JSON.stringify({ tip: tip, dims: dims }));
+    if (HOVER_SHOT) {
+      const shot = await cdp.send("Page.captureScreenshot", { format: "png" });
+      fs.mkdirSync(path.dirname(HOVER_SHOT), { recursive: true });
+      fs.writeFileSync(HOVER_SHOT, Buffer.from(shot.data, "base64"));
+      console.log("Hover screenshot: " + HOVER_SHOT);
+    }
+
+    await moveMouse(700, 20);
+    await sleep(500);
+    const tipGone = await evaluate("__t.tip()");
+    const wAfter = await evaluate("__t.colWidths()");
+    check("移出后列宽恢复且 tooltip 收起",
+      Math.abs(wAfter[1] - wBefore[1]) <= 2 && !tipGone.show,
+      wBefore.join("/") + " -> " + wAfter.join("/") + " tip=" + JSON.stringify(tipGone));
+
+    await evaluate('__t.clickCrumb("Work")');
+    await waitFor('__t.crumb() === "Work"');
+    await evaluate('__t.clickItem("client-2025")');
+    await waitFor('__t.crumb() === "client-2025" && __t.cols() === 2');
+    const wAgain = await evaluate("__t.colWidths()");
+    check("悬浮展开不写回配置", Math.abs(wAgain[1] - wBefore[1]) <= 2, wAgain.join("/"));
+    await evaluate('__t.clickCrumb("Work")');
+    await waitFor('__t.crumb() === "Work" && __t.cols() === 1');
+    // 测试把 Work 拖到过最小宽度，截图前恢复默认，避免文档截图看起来像列被压扁
+    await evaluate("__t.dblResizer(0)");
 
     // -----------------------------------------------------------
     section("7. 右键菜单");
@@ -620,7 +717,7 @@ async function main() {
       "count=" + (await evaluate("__t.bmCount()")) + " toast=" + (await evaluate("__t.toast()")));
     await evaluate('document.querySelector("#addCurrentBtn").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true }))');
     check("Shift+点击打开命名弹窗并预填当前路径",
-      await waitFor('__t.overlayOpen()', 2000) && (await evaluate("__t.modalPath()")) === "C:/Users/you/Work/client-2025",
+      await waitFor('__t.overlayOpen()', 2000) && (await evaluate("__t.modalPath()")) === "C:\\Users\\you\\Work\\client-2025",
       "path=" + JSON.stringify(await evaluate("__t.modalPath()")));
     await evaluate('document.querySelector("#bmCancel").click()');
     check("取消命名弹窗", !(await evaluate("__t.overlayOpen()")));
@@ -648,6 +745,23 @@ async function main() {
       fs.writeFileSync(SHOT, Buffer.from(shot.data, "base64"));
       console.log("Screenshot: " + SHOT);
     }
+
+    // -----------------------------------------------------------
+    // 发行包行为：没有 demo-services.js 时不应回退到模拟目录
+    // -----------------------------------------------------------
+    section("14. 桥接缺失时的错误提示");
+    await cdp.send("Page.removeScriptToEvaluateOnNewDocument", {
+      identifier: demoScript.identifier
+    });
+    await cdp.send("Page.reload", { ignoreCache: true });
+    const bridgeMissing = await waitFor(
+      '(document.body.innerText || "").indexOf("桥接层加载失败") >= 0 && !document.querySelector(".bm-item")',
+      8000
+    );
+    check("缺少 window.services 时显示错误提示", bridgeMissing,
+      JSON.stringify((await evaluate("document.body.innerText || \"\"")).slice(0, 120)));
+    check("错误页没有回退到演示数据",
+      await evaluate('!document.querySelector(".demo-badge") && document.querySelectorAll(".col").length === 0'));
   } finally {
     if (cdp) cdp.close();
     try { proc.kill(); } catch (e) { /* 忽略 */ }

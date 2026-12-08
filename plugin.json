@@ -1,4 +1,6 @@
 {
+  "version": "1.0.0",
+  "description": "把常用文件夹收藏成书签，像访达一样分栏浏览；支持资源管理器一键收藏与文件入口定位。",
   "main": "app.html",
   "logo": "logo.png",
   "preload": "app-preload.js",

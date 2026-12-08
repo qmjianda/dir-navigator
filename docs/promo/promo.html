@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>文件夹书签 · 宣传图</title>
+<style>
+  :root {
+    --ink: #16202f;
+    --ink-2: #4e5f73;
+    --muted: #7b8b9e;
+    --accent: #0a6fd0;
+    --line: rgba(30, 55, 85, .12);
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #e7edf5;
+    font-family: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .deck { width: 1440px; }
+
+  .slide {
+    position: relative;
+    width: 1440px;
+    height: 810px;
+    margin: 0 0 24px;
+    overflow: hidden;
+    isolation: isolate;
+    background:
+      radial-gradient(920px 640px at 84% 10%, rgba(196, 221, 250, .92) 0%, rgba(196, 221, 250, 0) 62%),
+      radial-gradient(760px 560px at 2% 98%, rgba(255, 228, 176, .52) 0%, rgba(255, 228, 176, 0) 60%),
+      linear-gradient(154deg, #f9fbfe 0%, #eef4fb 56%, #e7eef7 100%);
+  }
+
+  .slide::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    background-image: radial-gradient(rgba(34, 62, 96, .13) 1px, transparent 1.1px);
+    background-size: 24px 24px;
+    opacity: .34;
+    -webkit-mask-image: radial-gradient(ellipse 82% 78% at 52% 46%, #000 0%, transparent 76%);
+    mask-image: radial-gradient(ellipse 82% 78% at 52% 46%, #000 0%, transparent 76%);
+  }
+
+  .brand {
+    position: absolute;
+    left: 56px;
+    top: 46px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    z-index: 3;
+  }
+
+  .brand img {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    box-shadow: 0 6px 16px rgba(0, 52, 104, .18);
+  }
+
+  .brand .name {
+    font-size: 15.5px;
+    font-weight: 700;
+    line-height: 1.1;
+    letter-spacing: .01em;
+    color: var(--ink);
+  }
+
+  .brand .latin {
+    margin-top: 4px;
+    font-size: 8.5px;
+    font-weight: 650;
+    line-height: 1;
+    letter-spacing: .22em;
+    color: #90a0b2;
+  }
+
+  .top-pill {
+    position: absolute;
+    right: 56px;
+    top: 50px;
+    z-index: 3;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 13px;
+    border: 1px solid rgba(34, 62, 96, .14);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, .62);
+    color: #53657a;
+    font-size: 11px;
+    letter-spacing: .04em;
+    backdrop-filter: blur(8px);
+  }
+
+  .top-pill b {
+    font-weight: 650;
+    color: #2b3d52;
+  }
+
+  .top-pill .sep {
+    width: 1px;
+    height: 10px;
+    background: rgba(34, 62, 96, .18);
+  }
+
+  .copy {
+    position: absolute;
+    left: 56px;
+    top: 160px;
+    z-index: 3;
+    width: 292px;
+  }
+
+  .eyebrow {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: .18em;
+    color: var(--accent);
+  }
+
+  .eyebrow::before {
+    content: "";
+    width: 20px;
+    height: 1px;
+    background: currentColor;
+    opacity: .55;
+  }
+
+  h1 {
+    margin: 16px 0 0;
+    font-size: 38px;
+    line-height: 1.2;
+    letter-spacing: -.015em;
+    font-weight: 700;
+    color: var(--ink);
+  }
+
+  h1.sm { font-size: 36px; }
+
+  .lede {
+    margin: 18px 0 0;
+    font-size: 14px;
+    line-height: 1.8;
+    color: var(--ink-2);
+    text-wrap: pretty;
+  }
+
+  .feats {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    margin-top: 30px;
+  }
+
+  .feat {
+    display: grid;
+    grid-template-columns: 9px 1fr;
+    gap: 10px;
+  }
+
+  .feat .dot {
+    width: 5px;
+    height: 5px;
+    margin-top: 7px;
+    border-radius: 1.5px;
+    background: var(--accent);
+    opacity: .78;
+  }
+
+  .feat .t {
+    font-size: 12.8px;
+    font-weight: 700;
+    line-height: 1.4;
+    color: #26374a;
+  }
+
+  .feat .d {
+    margin-top: 3px;
+    font-size: 11.8px;
+    line-height: 1.6;
+    color: #78889a;
+    text-wrap: pretty;
+  }
+
+  .keys {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px 8px;
+    margin-top: 30px;
+  }
+
+  .keycap {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 11.5px;
+    color: #6b7c8f;
+    white-space: nowrap;
+  }
+
+  kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 25px;
+    height: 25px;
+    padding: 0 7px;
+    border: 1px solid rgba(34, 62, 96, .18);
+    border-bottom-width: 2px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, .9);
+    color: #2b3d52;
+    font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1;
+    box-shadow: 0 1px 0 rgba(34, 62, 96, .04);
+  }
+
+  .keys-note {
+    margin: 20px 0 0;
+    padding-top: 14px;
+    border-top: 1px solid rgba(34, 62, 96, .11);
+    font-size: 11.5px;
+    line-height: 1.65;
+    color: #8a99aa;
+    text-wrap: pretty;
+  }
+
+  .ui {
+    position: absolute;
+    left: 384px;
+    top: 112px;
+    z-index: 2;
+    width: 1024px;
+    height: 585px;
+  }
+
+  .ui img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: 1px solid rgba(27, 45, 68, .16);
+    border-radius: 12px;
+    background: #fff;
+    box-shadow:
+      0 38px 72px -30px rgba(15, 38, 64, .52),
+      0 8px 20px rgba(15, 38, 64, .08);
+  }
+
+  .ring {
+    position: absolute;
+    z-index: 4;
+    opacity: 0;
+    border: 2px solid var(--accent);
+    border-radius: 9px;
+    box-shadow:
+      0 0 0 4px rgba(10, 111, 208, .14),
+      0 8px 24px rgba(10, 111, 208, .18);
+    pointer-events: none;
+  }
+
+  .foot {
+    position: absolute;
+    left: 56px;
+    bottom: 44px;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 10.5px;
+    letter-spacing: .08em;
+    color: #94a3b4;
+  }
+
+  .foot i {
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: #b6c1cd;
+  }
+
+  .index {
+    position: absolute;
+    right: 56px;
+    bottom: 44px;
+    z-index: 3;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: .2em;
+    color: #9aa8b7;
+  }
+
+  .index b {
+    color: #56697e;
+    font-weight: 700;
+  }
+
+  .slide.mirror .ui { left: 32px; }
+
+  .slide.mirror .copy {
+    left: auto;
+    right: 56px;
+  }
+</style>
+</head>
+<body>
+<div class="deck">
+
+  <!-- 01 — 分栏浏览 -->
+  <section class="slide" data-screen-label="01 分栏浏览">
+    <div class="brand">
+      <img src="../../logo.png" alt="">
+      <div>
+        <div class="name">文件夹书签</div>
+        <div class="latin">DIR NAVIGATOR</div>
+      </div>
+    </div>
+    <div class="top-pill"><b>uTools 插件</b><span class="sep"></span>v1.0.0</div>
+
+    <div class="copy">
+      <div class="eyebrow">分栏浏览</div>
+      <h1>一层层点进去<br>不用反复上一级</h1>
+      <p class="lede">左侧书签栏选起点，单击目录向右开一列；顶部面包屑，点哪一级就跳到哪一级。</p>
+      <div class="feats">
+        <div class="feat"><span class="dot"></span><div><div class="t">书签栏</div><div class="d">别名、颜色、置顶，拖动排序</div></div></div>
+        <div class="feat"><span class="dot"></span><div><div class="t">分栏下钻</div><div class="d">单击目录，向右开一列</div></div></div>
+        <div class="feat"><span class="dot"></span><div><div class="t">面包屑</div><div class="d">点哪一级，就回哪一级</div></div></div>
+      </div>
+    </div>
+
+    <div class="ui">
+      <img src="shots/columns.png" alt="文件夹书签：三层目录分栏浏览">
+    </div>
+
+    <div class="foot"><span>Windows 10 / 11</span><i></i><span>本地文件管理</span><i></i><span>v1.0.0</span></div>
+    <div class="index"><b>01</b> / 05</div>
+  </section>
+
+  <!-- 02 — 一键收藏 -->
+  <section class="slide" data-screen-label="02 一键收藏">
+    <div class="brand">
+      <img src="../../logo.png" alt="">
+      <div>
+        <div class="name">文件夹书签</div>
+        <div class="latin">DIR NAVIGATOR</div>
+      </div>
+    </div>
+    <div class="top-pill"><b>uTools 插件</b><span class="sep"></span>v1.0.0</div>
+
+    <div class="copy">
+      <div class="eyebrow">一键收藏</div>
+      <h1>资源管理器里<br>一键收进书签</h1>
+      <p class="lede">资源管理器保持前台，呼出 uTools 输入「收藏当前文件夹」，书签栏立刻多一项。</p>
+      <div class="feats">
+        <div class="feat"><span class="dot"></span><div><div class="t">「+」收藏</div><div class="d">不离开导航器，收藏当前目录</div></div></div>
+        <div class="feat"><span class="dot"></span><div><div class="t">自动去重</div><div class="d">同一路径不会重复出现</div></div></div>
+        <div class="feat"><span class="dot"></span><div><div class="t">即时提示</div><div class="d">成功收藏，不打断浏览</div></div></div>
+      </div>
+    </div>
+
+    <div class="ui">
+      <img src="shots/collect.png" alt="文件夹书签：一键收藏当前目录">
+      <span class="ring" data-state="collect" data-target="newBookmark" data-pad="3"></span>
+      <span class="ring" data-state="collect" data-target="addCurrentBtn" data-pad="4"></span>
+    </div>
+
+    <div class="foot"><span>Windows 10 / 11</span><i></i><span>本地文件管理</span><i></i><span>v1.0.0</span></div>
+    <div class="index"><b>02</b> / 05</div>
+  </section>
+
+  <!-- 03 — 右键菜单 -->
+  <section class="slide mirror" data-screen-label="03 右键菜单">
+    <div class="brand">
+      <img src="../../logo.png" alt="">
+      <div>
+        <div class="name">文件夹书签</div>
+        <div class="latin">DIR NAVIGATOR</div>
+      </div>
+    </div>
+    <div class="top-pill"><b>uTools 插件</b><span class="sep"></span>v1.0.0</div>
+
+    <div class="copy">
+      <div class="eyebrow">右键菜单</div>
+      <h1 class="sm">右键一下<br>打开 · 定位 · 复制</h1>
+      <p class="lede">目录和文件都有右键菜单：打开、定位、复制路径、加书签；双击目录仍交给资源管理器。</p>
+      <div class="feats">
+        <div class="feat"><span class="dot"></span><div><div class="t">右键菜单</div><div class="d">打开、定位、复制路径、加书签</div></div></div>
+        <div class="feat"><span class="dot"></span><div><div class="t">双击目录</div><div class="d">交给资源管理器打开</div></div></div>
+        <div class="feat"><span class="dot"></span><div><div class="t">单击文件</div><div class="d">用默认程序打开</div></div></div>
+      </div>
+    </div>
+
+    <div class="ui">
+      <img src="shots/open.png" alt="文件夹书签：目录右键菜单">
+      <span class="ring" data-state="open" data-target="ctxMenu" data-pad="4"></span>
+    </div>
+
+    <div class="foot"><span>Windows 10 / 11</span><i></i><span>本地文件管理</span><i></i><span>v1.0.0</span></div>
+    <div class="index"><b>03</b> / 05</div>
+  </section>
+
+  <!-- 04 — 过滤与键盘 -->
+  <section class="slide" data-screen-label="04 过滤与键盘">
+    <div class="brand">
+      <img src="../../logo.png" alt="">
+      <div>
+        <div class="name">文件夹书签</div>
+        <div class="latin">DIR NAVIGATOR</div>
+      </div>
+    </div>
+    <div class="top-pill"><b>uTools 插件</b><span class="sep"></span>v1.0.0</div>
+
+    <div class="copy">
+      <div class="eyebrow">过滤 + 键盘</div>
+      <h1>Ctrl+F<br>筛当前列<br>全键盘走完</h1>
+      <p class="lede">输入即过滤当前列，不用离开键盘；目录再长，也能几秒定位。</p>
+      <div class="keys">
+        <span class="keycap"><kbd>↑</kbd><kbd>↓</kbd>选择</span>
+        <span class="keycap"><kbd>Enter</kbd>打开</span>
+        <span class="keycap"><kbd>←</kbd>上一级</span>
+        <span class="keycap"><kbd>→</kbd>下钻</span>
+        <span class="keycap"><kbd>Esc</kbd>关闭</span>
+        <span class="keycap"><kbd>Ctrl</kbd><kbd>F</kbd>过滤</span>
+      </div>
+      <p class="keys-note">筛选只作用于当前列，其他列保持原样。</p>
+    </div>
+
+    <div class="ui">
+      <img src="shots/filter.png" alt="文件夹书签：过滤当前列">
+    </div>
+
+    <div class="foot"><span>Windows 10 / 11</span><i></i><span>本地文件管理</span><i></i><span>v1.0.0</span></div>
+    <div class="index"><b>04</b> / 05</div>
+  </section>
+
+  <!-- 05 — 此电脑 -->
+  <section class="slide" data-screen-label="05 此电脑">
+    <div class="brand">
+      <img src="../../logo.png" alt="">
+      <div>
+        <div class="name">文件夹书签</div>
+        <div class="latin">DIR NAVIGATOR</div>
+      </div>
+    </div>
+    <div class="top-pill"><b>uTools 插件</b><span class="sep"></span>v1.0.0</div>
+
+    <div class="copy">
+      <div class="eyebrow">此电脑</div>
+      <h1>没收藏过的目录<br>从「此电脑」进</h1>
+      <p class="lede">底部入口列出全部磁盘；顺着盘符一列列逛，临时找一次不用先加书签。</p>
+      <div class="feats">
+        <div class="feat"><span class="dot"></span><div><div class="t">底部「此电脑」</div><div class="d">全部磁盘，一处入口</div></div></div>
+        <div class="feat"><span class="dot"></span><div><div class="t">盘符直达</div><div class="d">顺着 C:、D: 继续分栏</div></div></div>
+        <div class="feat"><span class="dot"></span><div><div class="t">面包屑回跳</div><div class="d">随时退回任意一级</div></div></div>
+      </div>
+    </div>
+
+    <div class="ui">
+      <img src="shots/drives.png" alt="文件夹书签：从「此电脑」浏览磁盘">
+      <span class="ring" data-state="drives" data-target="thisPcBtn" data-pad="4"></span>
+    </div>
+
+    <div class="foot"><span>Windows 10 / 11</span><i></i><span>本地文件管理</span><i></i><span>v1.0.0</span></div>
+    <div class="index"><b>05</b> / 05</div>
+  </section>
+
+</div>
+
+<script>
+  window.__applyRects = function (states) {
+    document.querySelectorAll('.ring').forEach(function (el) {
+      var state = states[el.dataset.state];
+      var r = state && state.rects && state.rects[el.dataset.target];
+      if (!r) { el.style.display = 'none'; return; }
+      var p = Number(el.dataset.pad || 0);
+      el.style.left = (r.x - p) + 'px';
+      el.style.top = (r.y - p) + 'px';
+      el.style.width = (r.w + p * 2) + 'px';
+      el.style.height = (r.h + p * 2) + 'px';
+      el.style.opacity = '1';
+    });
+  };
+</script>
+</body>
+</html>

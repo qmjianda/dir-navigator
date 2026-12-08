@@ -8,7 +8,7 @@ echo  Dir: %CD%
 echo ===============================================================
 
 where node >nul 2>nul
-if errorlevel 1 (echo [x] node not found. Install Node.js LTS: https://nodejs.org/ & echo     To just look at the UI, skip this and open app.html in a browser. & exit /b 1)
+if errorlevel 1 (echo [x] node not found. Install Node.js LTS: https://nodejs.org/ & echo     To preview the UI, skip this and run: node tools\demo-preview.js & exit /b 1)
 
 node --version
 echo.
@@ -21,7 +21,7 @@ if "%CODE%"=="0" (echo [OK] static check passed.) else (echo [x] static check fa
 echo.
 echo Note: static check covers structure, syntax and wiring only. Runtime still
 echo       needs real testing:
-echo        1) open app.html in a browser  -- demo data, checks interaction
+echo        1) node tools\demo-preview.js -- dev-only demo data, checks interaction
 echo        2) load plugin.json in uTools dev tools -- real bridge
 echo        3) package to .upx and type "folders" -- final form
 echo.

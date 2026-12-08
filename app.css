@@ -168,12 +168,15 @@ input { font-family: inherit; font-size: inherit; color: inherit; }
 .columns { display: flex; flex: 1; overflow-x: auto; overflow-y: hidden; min-width: 0; }
 .columns:empty { display: none; }
 .col {
-  flex: none; width: var(--col-w);
+  flex: 0 0 var(--col-w); width: var(--col-w);
   display: flex; flex-direction: column;
   border-right: 1px solid var(--border);
   min-height: 0;
   position: relative;
+  transition: flex-basis .16s ease, width .16s ease;
 }
+/* 拖动/悬浮展开的瞬时回退不需要过渡动画 */
+.col.resizing, .col.no-col-anim { transition: none; }
 /* 列宽拖动条：骑在列右边框上，拖动改本列宽度 */
 .col-resizer {
   position: absolute; top: 0; right: -5px; width: 10px; height: 100%;
@@ -315,14 +318,23 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .toast.err { background: var(--danger); }
 .toast .t-ic { width: 14px; height: 14px; }
 
-/* ---------- 演示角标（仅浏览器演示模式出现） ---------- */
-.demo-badge {
-  margin-left: 8px; padding: 1px 6px;
-  font-size: 10px; line-height: 16px; font-weight: 500;
-  color: var(--text-3); background: var(--surface-2);
-  border: 1px solid var(--border); border-radius: var(--r-sm);
-  white-space: nowrap;
+/* ---------- 文件名 tooltip ---------- */
+/* 只用于列宽不足、文件名被截断的行；展开后仍放不下时才出现 */
+.name-tip {
+  position: fixed; left: 0; top: 0; z-index: 1200;
+  width: max-content;
+  max-width: min(680px, calc(100vw - 24px));
+  padding: 6px 10px;
+  border-radius: var(--r-md);
+  background: var(--text); color: #fff;
+  font-size: 12px; line-height: 1.5;
+  overflow-wrap: anywhere;
+  box-shadow: var(--shadow);
+  opacity: 0; pointer-events: none;
+  transform: translateY(2px);
+  transition: opacity .12s ease, transform .12s ease;
 }
+.name-tip.show { opacity: 1; transform: none; }
 
 /* ---------- 动画 ---------- */
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }

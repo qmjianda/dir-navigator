@@ -21,6 +21,8 @@ const ROOT = path.resolve(__dirname, "..");
 const DIST = path.join(ROOT, "dist");
 
 // 运行时文件：缺一个插件就跑不起来，多一个都是噪音。
+// 注意：demo-services.js（演示桥接）属于开发工具，故意不在清单里；
+// 发行包缺失桥接层时应显示错误，而不是回退到模拟目录。
 const RUNTIME = [
   "plugin.json",
   "logo.png",
@@ -28,8 +30,19 @@ const RUNTIME = [
   "app.css",
   "app.js",
   "app-preload.js",
-  "bookmark-store.js",
-  "demo-services.js"
+  "bookmark-store.js"
+];
+
+// 只允许留在开发仓库、绝不能进包的文件/目录（防呆：RUNTIME 被误改时报警）
+const DEV_ONLY = [
+  "demo-services.js",
+  "tools",
+  "docs",
+  "README.md",
+  "PRD.md",
+  "verify.cmd",
+  "ui-check.cmd",
+  "pack.cmd"
 ];
 
 const LIST_ONLY = process.argv.includes("--list");
@@ -142,7 +155,7 @@ function checkForbidden() {
   const localPaths = [ROOT, os.homedir()].filter(Boolean);
   const patterns = [
     { re: /(?:^|[^A-Za-z0-9_])(?:docs|tools)[\\/]/, why: "引用了开发目录（docs/ tools/），这些不会进包" },
-    { re: /\.(?:cmd|upx)\b/i, why: "引用了发布/自检脚本或安装包" },
+    { re: /\b[A-Za-z0-9_-]+\.(?:cmd|upx)\b/i, why: "引用了发布/自检脚本或安装包" },
     { re: /market-listing/i, why: "引用了上架文案" }
   ];
   const textFiles = fs.readdirSync(DIST).filter(function (n) {
@@ -166,6 +179,27 @@ function checkForbidden() {
     });
   });
   if (!hits) ok("运行时代码没有引用开发目录 / 本机路径");
+}
+
+// 发行包只允许运行时文件：演示桥接与开发脚本一律不得出现。
+function checkNoDevOnly() {
+  let hits = 0;
+  DEV_ONLY.forEach(function (name) {
+    if (fs.existsSync(path.join(DIST, name))) {
+      bad("发行包里出现了开发文件：" + name);
+      hits++;
+    }
+  });
+  const textFiles = fs.readdirSync(DIST).filter(function (n) {
+    return /\.(?:html|css|js|json)$/i.test(n);
+  });
+  textFiles.forEach(function (name) {
+    if (/demo-services/i.test(readText(path.join(DIST, name)))) {
+      bad(name + " 仍引用 demo-services.js（演示代码不能进发行包）");
+      hits++;
+    }
+  });
+  if (!hits) ok("发行包不含演示桥接 / 开发文件");
 }
 
 function checkSyntax() {
@@ -241,6 +275,7 @@ function main() {
   console.log("== 4. 语法与残留引用 ==");
   checkSyntax();
   checkForbidden();
+  checkNoDevOnly();
   console.log("");
 
   console.log("---------------------------------------------------------------");

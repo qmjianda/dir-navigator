@@ -99,14 +99,18 @@
 
 ## 6. 截图与图标
 
-- 截图：`docs/screenshot.png`（1024×585，`ui-check.cmd` 自动生成）。发布表单建议至少传 1 张；最好再补一屏真实目录——演示数据看起来像"假页面"，审核和用户都不喜欢。
+- 截图：`docs/screenshot.png`（1024×585，`ui-check.cmd` 自动生成，使用开发用演示目录）。
+- 宣传图：`docs/promo/01-columns.png` ～ `05-drives.png`（1440×810，真实界面 + 演示目录，建议按编号顺序上传），覆盖分栏、收藏、右键、过滤/键盘、此电脑五个卖点。源文件与重生成方式见 `docs/promo/README.md`。发布表单建议至少传 1 张；宣传图已覆盖主要功能，如审核要求真实环境，再补一屏真实目录。
 - 图标：`logo.png`（256×256 PNG）。uTools 清单只接受 PNG；换图标后从 `docs/logo-source.svg` 重新导出同名文件。
-- 打包：`pack.cmd`（或 `node tools/pack.js`）把 8 个运行时文件导出到 `dist/`，再用开发者工具选择 `dist/` 打包成 `.upx`。
+- 打包：`pack.cmd`（或 `node tools/pack.js`）把 7 个运行时文件导出到 `dist/`，再用开发者工具选择 `dist/` 打包成 `.upx`。演示桥接与开发脚本不会进包。
 
 ## 7. 发布前检查
 
 - [ ] `node tools/verify.js` 0 警告 0 失败
 - [ ] `node tools/ui-check.js` 全通过，截图已更新
+- [ ] 界面改动后重跑 `node tools/promo-shots.js` 与 `node tools/promo-render.js`，宣传图与 UI 一致
+- [ ] `node tools/pack.js` 通过，`dist/` 只有 7 个运行时文件，不含 `demo-services.js` / `tools/` / `docs/`
+- [ ] 直接双击 `app.html` 显示「桥接层加载失败」（预期，发行版不带模拟数据）
 - [ ] 名称、应用描述、关键词与本文一致
 - [ ] 开发者工具打包 `.upx` 后，在干净环境安装一次
 - [ ] 三条入口实测：关键词、资源管理器「收藏当前文件夹」、文件右键「用文件夹书签打开」

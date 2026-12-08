@@ -192,11 +192,13 @@
     </div>
   </div>
 
+  <!-- 文件名 tooltip：仅当列宽不足以展示完整文件名时出现 -->
+  <div class="name-tip" id="nameTip" role="tooltip" aria-hidden="true"></div>
+
   <!-- toast -->
   <div class="toast" id="toast"></div>
 
-<!-- 演示用桥接层：仅在浏览器直开（没有 uTools preload 提供 window.services）时生效 -->
-<script src="demo-services.js"></script>
-<script src="app.js"></script>
+  <!-- 渲染层。window.services 由 app-preload.js 注入；缺失时 app.js 会直接给出错误提示。 -->
+  <script src="app.js"></script>
 </body>
 </html>

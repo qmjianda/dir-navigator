@@ -8,11 +8,21 @@
 "use strict";
 
 const fs = require("node:fs");
+const path = require("node:path");
 
 const CONFIG_ID = "dirnav:config";
 const DRIVES_SENTINEL = "__DRIVES__";
 // 与 app.js 的 BOOKMARK_COLORS 保持一致
 const BOOKMARK_COLORS = ["#0067c0", "#c2395f", "#2e9e5b", "#d97706", "#7a5cd6", "#0e7490"];
+
+// 与 app-preload.js 的 buildConfigDocument 保持同一套白名单/范围。
+const MAX_ANCHORS = 500;
+const MAX_COL_WIDTHS = 80;
+const MAX_NAME = 200;
+const MAX_ID = 64;
+const MIN_COL_WIDTH = 160;
+const MAX_COL_WIDTH = 560;
+const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 function normPath(p) {
   return String(p || "").replace(/[\\/]+$/, "").toLowerCase();
@@ -36,38 +46,119 @@ function defaultConfig() {
   };
 }
 
-function normalizeConfig(doc) {
-  const out = doc && typeof doc === "object" ? doc : defaultConfig();
-  out._id = CONFIG_ID;
-  out.version = out.version || 1;
-  if (!Array.isArray(out.anchors)) out.anchors = [];
-  out.settings = Object.assign(
-    { showFiles: true, showHidden: false, colWidth: 212, lastPath: "" },
-    out.settings || {}
-  );
+function clampInt(value, min, max, fallback) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+function sanitizeColWidths(raw) {
+  const out = {};
+  if (!raw || typeof raw !== "object") return out;
+  const keys = Object.keys(raw);
+  let count = 0;
+  for (let i = 0; i < keys.length && count < MAX_COL_WIDTHS; i++) {
+    const key = keys[i];
+    if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
+    const value = raw[key];
+    if (typeof value !== "number" || !Number.isFinite(value)) continue;
+    out[key] = clampInt(value, MIN_COL_WIDTH, MAX_COL_WIDTH, 212);
+    count++;
+  }
   return out;
+}
+
+function sanitizeSettings(raw) {
+  const s = raw && typeof raw === "object" ? raw : {};
+  let lastPath = "";
+  if (typeof s.lastPath === "string") {
+    if (s.lastPath === DRIVES_SENTINEL) lastPath = DRIVES_SENTINEL;
+    else if (path.win32.isAbsolute(s.lastPath)) lastPath = path.win32.normalize(s.lastPath);
+  }
+  return {
+    showFiles: s.showFiles !== false,
+    showHidden: s.showHidden === true,
+    colWidth: clampInt(s.colWidth, MIN_COL_WIDTH, MAX_COL_WIDTH, 212),
+    lastPath: lastPath,
+    colWidths: sanitizeColWidths(s.colWidths)
+  };
+}
+
+function sanitizeAnchors(raw) {
+  const list = Array.isArray(raw) ? raw.slice(0, MAX_ANCHORS) : [];
+  const out = [];
+  const seen = Object.create(null);
+  for (let i = 0; i < list.length; i++) {
+    const a = list[i];
+    if (!a || typeof a !== "object") continue;
+    const rawPath = typeof a.path === "string" ? a.path.trim() : "";
+    if (!rawPath || !path.win32.isAbsolute(rawPath)) continue;
+    const p = path.win32.normalize(rawPath);
+    const id = typeof a.id === "string" ? a.id.trim().slice(0, MAX_ID) : "";
+    if (!id || seen[id]) continue;
+    seen[id] = true;
+    const name = typeof a.name === "string" && a.name.trim()
+      ? a.name.trim().slice(0, MAX_NAME)
+      : folderName(p);
+    const color = typeof a.color === "string" && COLOR_RE.test(a.color)
+      ? a.color
+      : BOOKMARK_COLORS[out.length % BOOKMARK_COLORS.length];
+    out.push({
+      id: id,
+      name: name,
+      path: p,
+      color: color,
+      pinned: a.pinned === true,
+      order: Number.isFinite(Number(a.order)) ? Math.round(Number(a.order)) : out.length,
+      createdAt: Number.isFinite(Number(a.createdAt)) ? Number(a.createdAt) : Date.now(),
+      lastVisited: Number.isFinite(Number(a.lastVisited)) ? Number(a.lastVisited) : Date.now()
+    });
+  }
+  return out;
+}
+
+/**
+ * 把任意来源的配置文档收敛成可写入 utools.db 的固定结构。
+ * 书签路径必须是绝对路径；未知字段、非法颜色/列宽一律丢弃。
+ */
+function sanitizeConfig(doc) {
+  const src = doc && typeof doc === "object" ? doc : {};
+  const out = {
+    _id: CONFIG_ID,
+    version: 1,
+    anchors: sanitizeAnchors(src.anchors),
+    settings: sanitizeSettings(src.settings)
+  };
+  if (typeof src._rev === "string" && src._rev) out._rev = src._rev;
+  return out;
+}
+
+function normalizeConfig(doc) {
+  return sanitizeConfig(doc);
 }
 
 function readConfig(db) {
   try {
-    return normalizeConfig(db.get(CONFIG_ID));
+    return sanitizeConfig(db.get(CONFIG_ID));
   } catch (e) {
     return defaultConfig();
   }
 }
 
-// 写入失败时用最新 _rev 重试一次；仍失败则交给调用方重读合并
+// 写入失败时用最新 _rev 重试一次；仍失败则交给调用方重读合并。
+// 写入前统一走 sanitizeConfig，防止从 db 读出的残留字段原样回写。
 function putConfig(db, doc) {
+  const clean = sanitizeConfig(doc);
   try {
-    let res = db.put(doc);
+    let res = db.put(clean);
     if (res && res.ok) {
       doc._rev = res.rev;
       return true;
     }
     const cur = db.get(CONFIG_ID);
     if (cur && cur._rev) {
-      doc._rev = cur._rev;
-      res = db.put(doc);
+      clean._rev = cur._rev;
+      res = db.put(clean);
       if (res && res.ok) {
         doc._rev = res.rev;
         return true;
@@ -122,6 +213,7 @@ function collectCurrentFolder(utools) {
     .then(function (raw) {
       const p = String(raw == null ? "" : raw).trim();
       if (!p || p === DRIVES_SENTINEL) return { ok: false, reason: "no-folder" };
+      if (!path.isAbsolute(p)) return { ok: false, reason: "not-dir" };
 
       let st;
       try { st = fs.statSync(p); } catch (e) { return { ok: false, reason: "not-dir" }; }
@@ -146,6 +238,7 @@ module.exports = {
   normPath: normPath,
   folderName: folderName,
   defaultConfig: defaultConfig,
+  sanitizeConfig: sanitizeConfig,
   normalizeConfig: normalizeConfig,
   readConfig: readConfig,
   putConfig: putConfig,
